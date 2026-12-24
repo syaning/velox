@@ -270,6 +270,36 @@ TEST_F(RegexpReplaceTest, lambda) {
   test::assertEqualVectors(expected, result);
 }
 
+TEST_F(RegexpReplaceTest, lambdaDictionaryNulls) {
+  auto strings = wrapInDictionary(
+      makeIndices({2, 1, 0}),
+      makeNullableFlatVector<std::string>(
+          {"def", std::nullopt, "abc"}));
+  auto input = makeRowVector(
+      {strings,
+       makeFlatVector<std::string>(
+           {"(\\w)(\\w*)", "(\\w)(\\w*)", "(\\w)(\\w*)"})});
+
+  auto result = evaluate(
+      "regexp_replace(c0, c1, x -> upper(concat(x[1], x[2])))", input);
+  auto expected = makeNullableFlatVector<std::string>(
+      {"ABC", std::nullopt, "DEF"});
+  test::assertEqualVectors(expected, result);
+
+  auto patterns = wrapInDictionary(
+      makeIndices({2, 1, 0}),
+      makeNullableFlatVector<std::string>(
+          {"(\\w)(\\w*)", std::nullopt, "(\\w)(\\w*)"}));
+  input = makeRowVector(
+      {makeFlatVector<std::string>({"abc", "xyz", "def"}), patterns});
+
+  result = evaluate(
+      "regexp_replace(c0, c1, x -> upper(concat(x[1], x[2])))", input);
+  expected = makeNullableFlatVector<std::string>(
+      {"ABC", std::nullopt, "DEF"});
+  test::assertEqualVectors(expected, result);
+}
+
 // Make sure we do not compile more than "expression.max_compiled_regexes".
 TEST_F(RegexpReplaceTest, limit) {
   const auto maxCompiledRegexes =

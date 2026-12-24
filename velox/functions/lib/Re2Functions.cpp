@@ -1371,10 +1371,10 @@ class RegexpReplaceWithLambdaFunction : public exec::VectorFunction {
     // Exclude rows with NULL string or pattern from evaluation.
     exec::LocalSelectivityVector nonNullRows(context, rows);
     if (strings->mayHaveNulls()) {
-      nonNullRows->deselectNulls(strings->nulls(), 0, rows.end());
+      nonNullRows->deselectNulls(strings->nulls(&rows), 0, rows.end());
     }
     if (patterns->mayHaveNulls()) {
-      nonNullRows->deselectNulls(patterns->nulls(), 0, rows.end());
+      nonNullRows->deselectNulls(patterns->nulls(&rows), 0, rows.end());
     }
 
     auto it = transforms->iterator(nonNullRows.get());
