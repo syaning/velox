@@ -15,6 +15,7 @@
  */
 #include <exception>
 #include <optional>
+#include <string_view>
 
 #include "velox/common/base/tests/GTestUtils.h"
 #include "velox/functions/prestosql/tests/utils/FunctionBaseTest.h"
@@ -271,33 +272,61 @@ TEST_F(RegexpReplaceTest, lambda) {
 }
 
 TEST_F(RegexpReplaceTest, lambdaDictionaryNulls) {
-  auto strings = wrapInDictionary(
-      makeIndices({2, 1, 0}),
-      makeNullableFlatVector<std::string>(
-          {"def", std::nullopt, "abc"}));
-  auto input = makeRowVector(
-      {strings,
-       makeFlatVector<std::string>(
-           {"(\\w)(\\w*)", "(\\w)(\\w*)", "(\\w)(\\w*)"})});
+  // Dictionary-encoded nullable string and pattern inputs.
+  {
+    const auto baseStrings = makeNullableFlatVector<std::string>(
+        {"new york", std::nullopt, "los angeles", "seattle"});
+    const auto basePatterns = makeNullableFlatVector<std::string>(
+        {"(\\d+)", "(\\w+)", "(\\w)", std::nullopt});
+    const auto size = baseStrings->size();
+    const auto reverseIndices = makeIndicesInReverse(size);
+    const auto shiftedIndices =
+        makeIndices(size, [&](auto row) { return (row + 2) % size; });
 
-  auto result = evaluate(
-      "regexp_replace(c0, c1, x -> upper(concat(x[1], x[2])))", input);
-  auto expected = makeNullableFlatVector<std::string>(
-      {"ABC", std::nullopt, "DEF"});
-  test::assertEqualVectors(expected, result);
+    auto testDictionaryInputs =
+        [&](std::string_view label,
+            const VectorPtr& strings,
+            const VectorPtr& patterns,
+            const std::vector<std::optional<std::string>>& expectedValues) {
+          SCOPED_TRACE(label);
+          auto data = makeRowVector({strings, patterns});
+          auto actual =
+              evaluate("regexp_replace(c0, c1, x -> upper(x[1]))", data);
+          test::assertEqualVectors(
+              makeNullableFlatVector<std::string>(expectedValues), actual);
+        };
 
-  auto patterns = wrapInDictionary(
-      makeIndices({2, 1, 0}),
-      makeNullableFlatVector<std::string>(
-          {"(\\w)(\\w*)", std::nullopt, "(\\w)(\\w*)"}));
-  input = makeRowVector(
-      {makeFlatVector<std::string>({"abc", "xyz", "def"}), patterns});
+    testDictionaryInputs(
+        "dictionary string",
+        wrapInDictionary(reverseIndices, baseStrings),
+        basePatterns,
+        {"seattle", "LOS ANGELES", std::nullopt, std::nullopt});
+    testDictionaryInputs(
+        "dictionary pattern",
+        baseStrings,
+        wrapInDictionary(reverseIndices, basePatterns),
+        {std::nullopt, std::nullopt, "LOS ANGELES", "seattle"});
+    testDictionaryInputs(
+        "dictionary string and pattern",
+        wrapInDictionary(reverseIndices, baseStrings),
+        wrapInDictionary(shiftedIndices, basePatterns),
+        {"SEATTLE", std::nullopt, std::nullopt, "NEW YORK"});
 
-  result = evaluate(
-      "regexp_replace(c0, c1, x -> upper(concat(x[1], x[2])))", input);
-  expected = makeNullableFlatVector<std::string>(
-      {"ABC", std::nullopt, "DEF"});
-  test::assertEqualVectors(expected, result);
+    {
+      SCOPED_TRACE("partial selection with dictionary inputs");
+      auto data = makeRowVector({
+          wrapInDictionary(reverseIndices, baseStrings),
+          wrapInDictionary(shiftedIndices, basePatterns),
+          makeFlatVector<bool>({false, true, true, true}),
+      });
+      auto actual = evaluate(
+          "if(c2, regexp_replace(c0, c1, x -> upper(x[1])), 'skipped')", data);
+      test::assertEqualVectors(
+          makeNullableFlatVector<std::string>(
+              {"skipped", std::nullopt, std::nullopt, "NEW YORK"}),
+          actual);
+    }
+  }
 }
 
 // Make sure we do not compile more than "expression.max_compiled_regexes".
